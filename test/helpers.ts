@@ -13,34 +13,42 @@ export const MESSAGE = {
 	text: "Hi Jane",
 };
 
-type Zone = { mx?: string[]; a?: string[] };
+type Answer = { status: string; score: number };
 
-/** Domains the fake resolver knows. Anything else is NXDOMAIN. */
-const ZONES: Record<string, Zone> = {
-	"good.example": { mx: ["10 mx.good.example."] },
-	"gmail.com": { mx: ["5 gmail-smtp-in.l.google.com."] },
-	"web-only.example": { a: ["192.0.2.1"] },
-	"null-mx.example": { mx: ["0 ."], a: ["192.0.2.1"] },
+/** Verdicts the fake checkemail API gives, by domain. Anything else is INVALID_DOMAIN. */
+const VERDICTS: Record<string, Answer> = {
+	"good.example": { status: "LIKELY", score: 90 },
+	"alias.example": { status: "LIKELY", score: 65 },
+	"low.example": { status: "LIKELY", score: 64 },
+	"web-only.example": { status: "NO_MX_RECORDS", score: 0 },
+	"disposable.example": { status: "DISPOSABLE", score: 0 },
 };
 
-/** Replaces outbound fetch with a DNS-over-HTTPS stub, so no test touches the network. */
-export function stubDns(behaviour: "answer" | "hang" | "fail" = "answer") {
-	return vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+/** The parts of a live checkemail response that matter here. */
+export const answer = ({ status, score }: Answer) =>
+	Response.json({ validations: { is_disposable: status === "DISPOSABLE" }, confidence: { score, status } });
+
+/**
+ * Replaces outbound fetch with a fake checkemail API, so no test touches the network.
+ * `override` can answer for an address itself. Returning undefined gives the usual verdict.
+ */
+export function stubChecker(
+	override: (email: string, signal?: AbortSignal | null) => Response | Promise<Response> | undefined = () => undefined,
+) {
+	return vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
 		const url = new URL(input instanceof Request ? input.url : String(input));
-		if (url.hostname !== "cloudflare-dns.com" && url.hostname !== "dns.google") {
-			throw new Error(`Unexpected outbound request to ${url.hostname}`);
+		if (url.origin + url.pathname !== "https://checkemail.dev/validate") {
+			throw new Error(`Unexpected outbound request to ${url.origin}${url.pathname}`);
 		}
-		if (behaviour === "hang") return new Promise<Response>(() => {});
-		if (behaviour === "fail") throw new Error("network down");
-		const zone = ZONES[url.searchParams.get("name") ?? ""];
-		const type = url.searchParams.get("type");
-		const records = type === "MX" ? zone?.mx : type === "A" ? zone?.a : undefined;
-		return Response.json({
-			Status: zone ? 0 : 3,
-			Answer: (records ?? []).map((data) => ({ type: type === "MX" ? 15 : 1, data })),
-		});
+		const email = url.searchParams.get("email") ?? "";
+		const verdict = VERDICTS[email.slice(email.lastIndexOf("@") + 1)] ?? { status: "INVALID_DOMAIN", score: 0 };
+		return override(email, init?.signal) ?? answer(verdict);
 	});
 }
+
+/** Never answers, but gives up when aborted, as a real fetch does. */
+export const hang = (signal?: AbortSignal | null) =>
+	new Promise<Response>((_, reject) => signal?.addEventListener("abort", () => reject(signal.reason)));
 
 export const stubEmail = () => vi.spyOn(env.EMAIL, "send").mockResolvedValue({ messageId: "<id@example.com>" });
 

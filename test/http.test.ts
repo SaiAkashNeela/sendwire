@@ -3,12 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { signRequest } from "../clients/node";
 import { MAX_BODY_BYTES } from "../src/config";
 import * as entry from "../src/index";
-import { bodyOf, errorOf, KEYS, MESSAGE, now, post, stubDns, stubEmail, URL_SEND } from "./helpers";
+import { bodyOf, errorOf, KEYS, MESSAGE, now, post, stubChecker, stubEmail, URL_SEND } from "./helpers";
 
 let send: ReturnType<typeof stubEmail>;
 let log: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
-	stubDns();
+	stubChecker();
 	send = stubEmail();
 	log = vi.spyOn(console, "log").mockImplementation(() => {});
 });

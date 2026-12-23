@@ -1,11 +1,11 @@
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { errorOf, MESSAGE, rpc, stubDns, stubEmail } from "./helpers";
+import { errorOf, hang, MESSAGE, rpc, stubChecker, stubEmail } from "./helpers";
 
 let send: ReturnType<typeof stubEmail>;
 let consoleError: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
-	stubDns();
+	stubChecker();
 	send = stubEmail();
 	vi.spyOn(console, "log").mockImplementation(() => {});
 	consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -39,6 +39,17 @@ describe("RPC identity", () => {
 		expect(send).not.toHaveBeenCalled();
 	});
 });
+
+it("sends the email when the checker never answers", async () => {
+	vi.mocked(fetch).mockRestore();
+	stubChecker((_email, signal) => hang(signal));
+	const log = vi.spyOn(console, "log").mockImplementation(() => {});
+	expect((await rpc("rpc-app").send({ ...MESSAGE, to: "late@slow.example" })).ok).toBe(true);
+	expect(send).toHaveBeenCalledOnce();
+	expect(JSON.parse(String(log.mock.calls.at(-1)?.[0])).validation).toMatchObject({
+		not_checked: 1, not_checked_reasons: { timeout: 1 },
+	});
+}, 10_000);
 
 // These use the simulated binding, so they also check that RATE_UNITS matches wrangler.jsonc.
 describe("rate limit", () => {

@@ -34,6 +34,11 @@
 	],
 
 	"vars": {
+		// Recipient addresses are sent to this API to be checked. To keep them on your own
+		// servers, or to avoid the hosted rate limit, run the checkemail Docker image and put
+		// its public URL here, such as "https://checkemail.example.com/validate".
+		"CHECKEMAIL_ENDPOINT": "https://checkemail.dev/validate",
+
 		// Optional per-project policy. A project that is not listed gets the defaults:
 		// any sender domain, strict validation, 60 requests per minute.
 		//
