@@ -28,7 +28,7 @@ Backend ── POST /v1/send (HMAC) ────────────┘
 | `src/auth.ts` | HMAC check, clock window, replay check |
 | `src/config.ts` | Project names, `PROJECTS` policy, limits |
 | `src/normalize.ts` | Turns both accepted message shapes into the binding's shape |
-| `src/validate.ts` | Recipient checks and the verdict cache |
+| `src/validate.ts` | Recipient checks through the checkemail API, and the verdict cache |
 | `src/send.ts` | The send pipeline and logging |
 | `src/errors.ts` | Error results and Email Service error mapping |
 | `clients/node.ts` | HTTP client to copy into your backend |
@@ -47,6 +47,8 @@ npm run deploy
 `wrangler.jsonc` has two values to check, both marked `REPLACE_AT_DEPLOY`: the KV namespace id, and the rate limit `namespace_id` if another Worker in your account already uses `1001`.
 
 Keep deployment-specific values (KV id, hostname, `PROJECTS`) in a copy named `wrangler.local.jsonc`, which is gitignored, and deploy with `npx wrangler deploy -c wrangler.local.jsonc`. That keeps your account details out of a public fork.
+
+Recipient addresses are checked by a hosted API, [checkemail.dev](https://checkemail.dev), unless you point `CHECKEMAIL_ENDPOINT` at your own copy. See [Recipient validation](#recipient-validation).
 
 The Worker has no public URL by default, which is all you need for service bindings. To accept HTTP calls, uncomment `routes` in `wrangler.jsonc` and set your hostname.
 
@@ -190,7 +192,7 @@ Unknown fields are rejected. So are line breaks in the subject, names, addresses
 
 ## Recipient validation
 
-Checks run in the Worker with [checkemail](https://github.com/SaiAkashNeela/checkemail), which looks up DNS over HTTPS. It never contacts the recipient's mail server, so it cannot tell whether a mailbox exists.
+Before sending, the Worker asks the [checkemail](https://github.com/SaiAkashNeela/checkemail) API about each recipient. The API checks syntax, DNS and a list of disposable domains. It never contacts the recipient's mail server, so it cannot tell whether a mailbox exists.
 
 | Mode | Rejects |
 | --- | --- |
@@ -200,9 +202,44 @@ Checks run in the Worker with [checkemail](https://github.com/SaiAkashNeela/chec
 
 - One bad recipient rejects the whole message with `422`. Nothing is sent.
 - Plus-addresses (`jane+news@`) and role addresses (`support@`) pass.
-- Validation fails open. If checks take over 3 seconds or DNS cannot be reached, the message is sent and the log counts the address under `not_checked`.
-- Verdicts are cached in KV, 30 days for good ones and 1 hour for bad ones. The key is a SHA-256 hash of the address and the value holds only a status and a score. An unsalted hash can be confirmed by someone who already has the address, so treat the namespace as private.
-- The disposable-domain list is bundled. Update `@isan3/checkemail` and redeploy to refresh it.
+- Verdicts are cached in KV, 7 days for good ones and 1 hour for bad ones, so a newly listed disposable domain is caught within a week. The key is a SHA-256 hash of the address and the value holds only a status and a score. An unsalted hash can be confirmed by someone who already has the address, so treat the namespace as private.
+
+### When the API does not answer
+
+All recipients are checked in parallel, with 3 seconds for the whole step. An address with no usable answer by then is sent to anyway, and the log counts it under `not_checked` with a reason. Answers that did arrive still apply.
+
+| Reason | Cause |
+| --- | --- |
+| `timeout` | No answer within 3 seconds |
+| `network_error` | The API could not be reached |
+| `rate_limited` | HTTP 429 |
+| `http_error` | Any other HTTP error |
+| `bad_response` | The reply was not the expected JSON |
+| `unknown_status` | A status this version does not know. Also logged as a warning. |
+| `bad_endpoint` | `CHECKEMAIL_ENDPOINT` is not a valid URL |
+
+These results are not cached, so the next send tries again.
+
+### Hosted or self-hosted
+
+`CHECKEMAIL_ENDPOINT` in `wrangler.jsonc` defaults to the hosted API, `https://checkemail.dev/validate`. It needs no key.
+
+- **Rate limit.** The hosted API allows about 100 requests per minute per client IP, and each uncached recipient is one request. Cloudflare gives [every Worker that calls another zone the same client IP](https://developers.cloudflare.com/fundamentals/reference/http-headers/#cf-connecting-ip-in-worker-subrequests), so you may share that allowance with other people's Workers. Over the limit, messages go out unchecked.
+- **Privacy.** Each uncached recipient address is sent to checkemail.dev, which makes it a processor of your recipients' personal data. It [states](https://github.com/SaiAkashNeela/checkemail#free-hosted-api) that addresses are not stored or logged. Mention it in your privacy documentation if you need to, or self-host.
+
+For high volume, or to keep addresses on your own servers, run the Docker image and point sendwire at it:
+
+```sh
+docker run -p 3000:3000 saiakashneela/checkemail
+```
+
+```jsonc
+"CHECKEMAIL_ENDPOINT": "https://checkemail.example.com/validate"
+```
+
+The Worker must be able to reach that URL. The image has no authentication or rate limit and sendwire adds no credentials to the call, so limit who can reach it with a gateway or firewall. Its disposable-domain list is fixed when the image is built, so pull a new image regularly.
+
+To stop sending addresses to any API, set `validation` to `off` for the project.
 
 ## Results and errors
 
@@ -248,7 +285,8 @@ Each send attempt writes one JSON line to Workers Logs with the project, entry p
 - **Replay protection is best effort.** Used signatures are stored in KV, which can take 60 seconds or more to update in other locations. If KV is unavailable, the check is skipped and the signature and clock checks still apply.
 - **Message size.** Email Service allows 25 MiB per message. HTTP bodies are capped at 26 MiB, and RPC calls at 32 MiB by the platform. Base64 adds about a third to attachments.
 - **Large attachments use memory.** A Worker isolate has 128 MB, shared by concurrent requests, so several messages near the size limit at once can exceed it.
-- **DNS failures can look like a bad domain.** If a domain's own name servers are failing, its addresses can be rejected for up to an hour.
+- **DNS failures can look like a bad domain.** checkemail reports a failed DNS lookup as `INVALID_DOMAIN`, so good addresses can be rejected for up to an hour after one.
+- **Many recipients at once.** A Worker can have [six requests waiting for a reply](https://developers.cloudflare.com/workers/platform/limits/#simultaneous-open-connections) at a time, so a slow API can leave part of a 50-recipient message unchecked. On the Workers Free plan, one invocation is limited to 50 subrequests.
 - **Sending quotas** are set by Email Service per account and shared by all projects.
 
 ## Development
@@ -260,7 +298,7 @@ npm run build       # dry run, writes dist/
 npm run types       # after changing wrangler.jsonc
 ```
 
-For local use, copy `.dev.vars.example` to `.dev.vars` and run `npm run dev`. Email is simulated locally and not delivered, but recipient validation does query live DNS.
+For local use, copy `.dev.vars.example` to `.dev.vars` and run `npm run dev`. Email is simulated locally and not delivered, but recipient validation does call the live checkemail API.
 
 ## Next steps
 
@@ -286,7 +324,8 @@ Not included, but useful additions:
 - [Workers limits](https://developers.cloudflare.com/workers/platform/limits/)
 - [Wrangler configuration](https://developers.cloudflare.com/workers/wrangler/configuration/)
 - [Workers Vitest integration](https://developers.cloudflare.com/workers/testing/vitest-integration/)
-- [checkemail](https://github.com/SaiAkashNeela/checkemail)
+- [checkemail](https://github.com/SaiAkashNeela/checkemail) and its [hosted API](https://github.com/SaiAkashNeela/checkemail#free-hosted-api)
+- [`CF-Connecting-IP` in Worker subrequests](https://developers.cloudflare.com/fundamentals/reference/http-headers/#cf-connecting-ip-in-worker-subrequests)
 
 ## License
 
