@@ -46,6 +46,8 @@ npm run deploy
 
 `wrangler.jsonc` has two values to check, both marked `REPLACE_AT_DEPLOY`: the KV namespace id, and the rate limit `namespace_id` if another Worker in your account already uses `1001`.
 
+Keep deployment-specific values (KV id, hostname, `PROJECTS`) in a copy named `wrangler.local.jsonc`, which is gitignored, and deploy with `npx wrangler deploy -c wrangler.local.jsonc`. That keeps your account details out of a public fork.
+
 The Worker has no public URL by default, which is all you need for service bindings. To accept HTTP calls, uncomment `routes` in `wrangler.jsonc` and set your hostname.
 
 ## Adding a project
@@ -111,7 +113,7 @@ const result = await env.SENDWIRE.send({
 if (!result.ok) console.error(result.error.code);
 ```
 
-`send()` returns a result for expected failures and does not throw, so check `ok`. The `props` value comes from the caller's deployed configuration, and Cloudflare guarantees that only someone who can deploy `sendwire` can set it. That is why this path needs no key.
+`send()` returns a result for expected failures and does not throw, so check `ok`. The `props` value comes from the caller's deployed configuration, so only someone who can deploy Workers in the same Cloudflare account can set it. That is why this path needs no key: treat everyone with deploy access to the account as trusted.
 
 ## Sending from any other backend
 

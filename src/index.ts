@@ -10,8 +10,8 @@ export type { MessageInput } from "./normalize";
 
 /**
  * RPC entry point for Workers in the same account.
- * The caller's service binding sets `props.project`. Only someone who can deploy this
- * Worker can set props, so no secret is needed:
+ * The caller's service binding sets `props.project`. Only someone who can deploy Workers
+ * in this account can set props, so no secret is needed:
  * https://developers.cloudflare.com/workers/runtime-apis/context/#props
  */
 export class Sendwire extends WorkerEntrypoint<Env, { project?: string }> {
