@@ -1,0 +1,4 @@
+# Copy to .dev.vars for `npm run dev`. One line per project that calls over HTTP.
+# The part after SENDWIRE_KEY_ is the project name in upper case, with "-" as "_".
+# Generate a value with: openssl rand -hex 32
+SENDWIRE_KEY_EXAMPLE=

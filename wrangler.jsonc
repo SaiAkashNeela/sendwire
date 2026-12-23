@@ -1,0 +1,49 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "sendwire",
+	"main": "src/index.ts",
+	"compatibility_date": "2026-12-23",
+
+	// Off by default: same-account Workers reach sendwire through a service binding.
+	// To accept HTTP calls from other hosts, uncomment `routes` and set your hostname.
+	"workers_dev": false,
+	"preview_urls": false,
+	// "routes": [{ "pattern": "send.example.com", "custom_domain": true }],
+
+	"observability": { "enabled": true },
+	"upload_source_maps": true,
+
+	// No allowed_sender_addresses: the binding may send from every domain
+	// onboarded to Email Service in this account, including ones added later.
+	"send_email": [{ "name": "EMAIL" }],
+
+	// Cached address verdicts and used request signatures.
+	// Create with: npx wrangler kv namespace create VERDICTS
+	"kv_namespaces": [{ "binding": "VERDICTS", "id": "REPLACE_AT_DEPLOY" }],
+
+	"ratelimits": [
+		{
+			"name": "RATE_LIMITER",
+			// REPLACE_AT_DEPLOY if another Worker in your account already uses 1001.
+			// Must be a string holding a positive integer.
+			"namespace_id": "1001",
+			// Units, not requests. A request costs 6000 / ratePerMin units, so the
+			// default of 60 per minute costs 100. Keep in sync with RATE_UNITS in src/config.ts.
+			"simple": { "limit": 6000, "period": 60 }
+		}
+	],
+
+	"vars": {
+		// Optional per-project policy. A project that is not listed gets the defaults:
+		// any sender domain, strict validation, 60 requests per minute.
+		//
+		// "PROJECTS": {
+		//   "my-app": {
+		//     "senderDomains": ["mail.example.com"],
+		//     "validation": "basic",
+		//     "ratePerMin": 120
+		//   }
+		// }
+		"PROJECTS": {}
+	}
+}
